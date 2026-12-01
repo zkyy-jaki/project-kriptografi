@@ -29,6 +29,7 @@ const MODULE_META = {
 const state = {
   session: null,
   dongle: null,
+  selectedDongleUserId: null,
   limits: {
     max_plaintext_chars: 1000,
     max_token_chars: 6000,
@@ -132,16 +133,55 @@ function renderChrome() {
     const mnt = $("#login-dongle-mount");
     const vbtn = $("#btn-login-vdongle-label");
     const bioBtn = $("#btn-login-bio");
+    const pickerRow = $("#login-dongle-picker-row");
+    const pickerSel = $("#login-dongle-select");
 
     vbtn.textContent = d.virtual_plugged ? "Cabut dongle virtual" : "Colok dongle virtual";
 
-    if (d.valid_dongle) {
+    const validList = Array.isArray(d.valid_dongles) && d.valid_dongles.length
+      ? d.valid_dongles
+      : (d.valid_dongle ? [d.valid_dongle] : []);
+
+    let activeDongle = null;
+    if (validList.length) {
+      activeDongle = validList.find((item) => item.user_id === state.selectedDongleUserId) || validList[0];
+      state.selectedDongleUserId = activeDongle.user_id;
+    } else {
+      state.selectedDongleUserId = null;
+    }
+
+    if (pickerRow && pickerSel) {
+      if (validList.length > 1) {
+        pickerRow.classList.remove("hidden");
+        const sig = validList.map((x) => `${x.user_id}:${x.username}:${x.has_face ? 1 : 0}`).join("|");
+        if (pickerSel.dataset.sig !== sig) {
+          pickerSel.innerHTML = "";
+          validList.forEach((item) => {
+            const opt = document.createElement("option");
+            opt.value = String(item.user_id);
+            opt.textContent = item.has_face === false
+              ? `${item.username} (${item.kind} · wajah belum ada)`
+              : `${item.username} (${item.kind})`;
+            pickerSel.appendChild(opt);
+          });
+          pickerSel.dataset.sig = sig;
+        }
+        pickerSel.value = String(activeDongle.user_id);
+      } else {
+        pickerRow.classList.add("hidden");
+        pickerSel.dataset.sig = "";
+      }
+    }
+
+    if (activeDongle) {
       dot.className = "status-dot online";
       st.textContent = "Terverifikasi";
-      det.textContent = `Valid (${d.valid_dongle.kind})`;
-      own.textContent = d.valid_dongle.username;
-      mnt.textContent = d.valid_dongle.media_label || (d.valid_dongle.kind === "Virtual" ? "Dongle Virtual" : "USB Removable");
-      bioBtn.disabled = false;
+      det.textContent = activeDongle.has_face === false
+        ? `Valid (${activeDongle.kind} · belum ada wajah)`
+        : `Valid (${activeDongle.kind})`;
+      own.textContent = activeDongle.username;
+      mnt.textContent = activeDongle.media_label || (activeDongle.kind === "Virtual" ? "Dongle Virtual" : "USB Removable");
+      bioBtn.disabled = activeDongle.has_face === false;
     } else if (d.virtual_plugged) {
       dot.className = "status-dot warn";
       st.textContent = "Belum terdaftar";
@@ -267,6 +307,14 @@ $("#btn-login-vdongle").addEventListener("click", async () => {
     body: JSON.stringify({ plugged: next }),
   });
   await syncStatus();
+});
+
+$("#login-dongle-select").addEventListener("change", () => {
+  const val = parseInt($("#login-dongle-select").value, 10);
+  if (!Number.isNaN(val)) {
+    state.selectedDongleUserId = val;
+    renderChrome();
+  }
 });
 
 $("#btn-logout").addEventListener("click", async () => {
@@ -973,11 +1021,17 @@ $("#btn-cam-close").addEventListener("click", closeCameraModal);
 $("#btn-cam-opencv").addEventListener("click", async () => {
   const purpose = state.camPurpose;
   closeCameraModal();
+  // Beri jeda singkat agar driver webcam Windows sempat dilepas penuh oleh browser
+  await new Promise((r) => setTimeout(r, 350));
   if (purpose === "login") {
     const statusEl = $("#auth-status");
     setStatus(statusEl, "Membuka kamera OpenCV lokal");
     try {
-      await apiJson("/api/auth/biometric", { method: "POST" });
+      await apiJson("/api/auth/biometric", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user_id: state.selectedDongleUserId }),
+      });
       await syncStatus();
     } catch (err) {
       setStatus(statusEl, err.message, "err");
@@ -1009,7 +1063,7 @@ $("#btn-cam-capture").addEventListener("click", async () => {
       await apiJson("/api/auth/biometric-frames", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ frames }),
+        body: JSON.stringify({ frames, user_id: state.selectedDongleUserId }),
       });
       closeCameraModal();
       await syncStatus();

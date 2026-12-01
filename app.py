@@ -86,6 +86,8 @@ class LoginFrame(ctk.CTkFrame):
         ctk.CTkLabel(self, text="— atau —", text_color="gray").pack(pady=(14, 4))
         self.dongle_lbl = ctk.CTkLabel(self, text="Dongle: mencari...", text_color="gray")
         self.dongle_lbl.pack()
+        self._dongle_user_map = {}
+        self.dongle_picker = ctk.CTkOptionMenu(self, values=["(tidak ada)"], width=280)
         self.vdongle_btn = ctk.CTkButton(self, text="Colok Dongle Virtual", width=280,
                                           fg_color="gray30", command=self.toggle_virtual_dongle)
         self.vdongle_btn.pack(pady=(6, 4))
@@ -100,27 +102,54 @@ class LoginFrame(ctk.CTkFrame):
         dongle.set_virtual_plugged(not dongle.is_virtual_plugged())
         self._trigger_dongle_scan()
 
-    def _apply_dongle_ui(self, found):
+    def _apply_dongle_ui(self, found_list):
         if dongle.is_virtual_plugged():
             self.vdongle_btn.configure(text="Cabut Dongle Virtual", fg_color="#1f6aa5")
         else:
             self.vdongle_btn.configure(text="Colok Dongle Virtual", fg_color="gray30")
 
-        if found:
-            user, _tok, mount = found
-            kind = "Dongle Virtual" if dongle.is_virtual_mount(mount) else "USB Dongle"
-            self.dongle_lbl.configure(
-                text=f"Dongle terdeteksi: {user['username']} ({kind})",
-                text_color="lightgreen",
-            )
+        if found_list:
+            prev_choice = self.dongle_picker.get()
+            self._dongle_user_map = {}
+            labels = []
+            for user, _tok, mount in found_list:
+                kind = "Dongle Virtual" if dongle.is_virtual_mount(mount) else "USB Dongle"
+                lbl = f"{user['username']} ({kind})"
+                self._dongle_user_map[lbl] = user["id"]
+                labels.append(lbl)
+
+            if len(labels) > 1:
+                self.dongle_picker.configure(values=labels)
+                self.dongle_picker.set(prev_choice if prev_choice in labels else labels[0])
+                if not self.dongle_picker.winfo_ismapped():
+                    self.dongle_picker.pack(after=self.dongle_lbl, pady=(4, 2))
+                self.dongle_lbl.configure(
+                    text=f"{len(labels)} akun dongle terdeteksi — pilih akun:",
+                    text_color="lightgreen",
+                )
+            else:
+                if self.dongle_picker.winfo_ismapped():
+                    self.dongle_picker.pack_forget()
+                self.dongle_picker.configure(values=labels)
+                self.dongle_picker.set(labels[0])
+                self.dongle_lbl.configure(
+                    text=f"Dongle terdeteksi: {labels[0]}",
+                    text_color="lightgreen",
+                )
             self.bio_btn.configure(state="normal")
         elif dongle.is_virtual_plugged():
+            self._dongle_user_map = {}
+            if self.dongle_picker.winfo_ismapped():
+                self.dongle_picker.pack_forget()
             self.dongle_lbl.configure(
                 text="Dongle Virtual tercolok (belum didaftarkan di tab Keamanan)",
                 text_color="#f0c040",
             )
             self.bio_btn.configure(state="disabled")
         else:
+            self._dongle_user_map = {}
+            if self.dongle_picker.winfo_ismapped():
+                self.dongle_picker.pack_forget()
             self.dongle_lbl.configure(text="Dongle tidak ditemukan", text_color="gray")
             self.bio_btn.configure(state="disabled")
 
@@ -129,14 +158,14 @@ class LoginFrame(ctk.CTkFrame):
             return
         self._polling = True
 
-        def _done(found):
+        def _done(found_list):
             self._polling = False
-            self._apply_dongle_ui(found)
+            self._apply_dongle_ui(found_list)
 
         def _fail(_e):
             self._polling = False
 
-        run_bg(self, dongle.find_valid_dongle_detail, on_ok=_done, on_err=_fail)
+        run_bg(self, dongle.list_valid_dongles, on_ok=_done, on_err=_fail)
 
     def _poll(self):
         try:
@@ -204,10 +233,11 @@ class LoginFrame(ctk.CTkFrame):
         )
 
     def do_biometric(self):
+        selected_uid = self._dongle_user_map.get(self.dongle_picker.get())
         self.status.configure(text="Menghadap kamera...", text_color="gray")
 
         def _task():
-            found = dongle.find_valid_dongle()
+            found = dongle.find_valid_dongle(user_id=selected_uid)
             if not found:
                 raise ValueError("Dongle tidak valid / tidak ada")
             user, token = found

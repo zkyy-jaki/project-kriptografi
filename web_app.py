@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from fastapi import Cookie, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Body, Cookie, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -149,23 +149,35 @@ def _hex_preview(data: bytes, limit: int = 48, total_len: Optional[int] = None) 
 
 
 def _dongle_snapshot(user_id: Optional[int] = None) -> dict:
-    found = dongle.find_valid_dongle_detail(user_id=user_id)
-    if not found and user_id is not None:
-        found = dongle.find_valid_dongle_detail()
-    valid = None
-    if found:
-        user, _tok, mount = found
+    all_found = dongle.list_valid_dongles()
+    valid_dongles = []
+    for user, _tok, mount in all_found:
         is_virt = dongle.is_virtual_mount(mount)
-        valid = {
-            "username": user["username"],
-            "user_id": user["id"],
-            "kind": "Virtual" if is_virt else "USB",
-            "media_label": "Dongle Virtual" if is_virt else "USB Removable",
-        }
+        try:
+            drec = db.get_dongle(user["id"])
+        except sqlite3.Error:
+            drec = None
+        valid_dongles.append(
+            {
+                "username": user["username"],
+                "user_id": user["id"],
+                "kind": "Virtual" if is_virt else "USB",
+                "media_label": "Dongle Virtual" if is_virt else "USB Removable",
+                "has_face": bool(drec and drec["face_model"]),
+            }
+        )
+
+    valid = None
+    if user_id is not None:
+        valid = next((d for d in valid_dongles if d["user_id"] == user_id), None)
+    if valid is None and valid_dongles:
+        valid = valid_dongles[0]
+
     return {
         "virtual_plugged": dongle.is_virtual_plugged(),
         "has_virtual_key": dongle.has_virtual_key(user_id=user_id),
         "valid_dongle": valid,
+        "valid_dongles": valid_dongles,
         "mounts": [
             {
                 "path": m,
@@ -225,6 +237,11 @@ class EnrollDonglePayload(BaseModel):
 
 class FramesPayload(BaseModel):
     frames: List[str]
+    user_id: Optional[int] = None
+
+
+class BiometricPayload(BaseModel):
+    user_id: Optional[int] = None
 
 
 # ---------------- Root & Status ----------------
@@ -356,8 +373,9 @@ def _finish_biometric_login(user, token, rec, ok: bool, score: float):
 
 
 @app.post("/api/auth/biometric")
-async def api_biometric_opencv():
-    found = await run_in_threadpool(dongle.find_valid_dongle)
+async def api_biometric_opencv(payload: Optional[BiometricPayload] = Body(default=None)):
+    target_uid = payload.user_id if payload else None
+    found = await run_in_threadpool(dongle.find_valid_dongle, target_uid)
     if not found:
         raise HTTPException(status_code=400, detail="Dongle tidak valid atau belum tercolok")
     user, token = found
@@ -376,7 +394,7 @@ async def api_biometric_opencv():
 
 @app.post("/api/auth/biometric-frames")
 async def api_biometric_frames(payload: FramesPayload):
-    found = await run_in_threadpool(dongle.find_valid_dongle)
+    found = await run_in_threadpool(dongle.find_valid_dongle, payload.user_id)
     if not found:
         raise HTTPException(status_code=400, detail="Dongle tidak valid atau belum tercolok")
     user, token = found

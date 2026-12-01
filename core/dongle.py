@@ -170,11 +170,12 @@ def enroll(mount: str, user_id: int, username: str, vault_key: bytes):
     db.save_dongle(user_id, auth_tag(token), encrypt_blob(token, "wrap", vault_key))
 
 
-def find_valid_dongle_detail(user_id: Optional[int] = None):
-    """Cari dongle yang tercolok dan valid. Bisa difilter berdasarkan user_id tertentu.
-    Return (user_row, token, mount) atau None."""
+def list_valid_dongles() -> list:
+    """Kembalikan semua dongle valid yang tercolok sebagai list of (user_row, token, mount),
+    dideduplikasi per user_id dan diurutkan berdasarkan username."""
+    found_by_uid: dict[int, tuple] = {}
     for m in list_removable():
-        for key_path in _candidate_keyfiles(m, user_id=user_id):
+        for key_path in _candidate_keyfiles(m, user_id=None):
             d = _read_keyfile(key_path)
             if not d:
                 continue
@@ -188,7 +189,37 @@ def find_valid_dongle_detail(user_id: Optional[int] = None):
                 user = db.get_user(str(d.get("username", "")))
                 if not user:
                     continue
-                if user_id is not None and user["id"] != user_id:
+                uid = user["id"]
+                if uid in found_by_uid:
+                    continue
+                rec = db.get_dongle(uid)
+                if rec and hmac.compare_digest(rec["auth_tag"], auth_tag(token)):
+                    found_by_uid[uid] = (user, token, m)
+            except Exception:
+                continue
+    return sorted(found_by_uid.values(), key=lambda item: item[0]["username"].lower())
+
+
+def find_valid_dongle_detail(user_id: Optional[int] = None):
+    """Cari dongle yang tercolok dan valid. Bisa difilter berdasarkan user_id tertentu.
+    Return (user_row, token, mount) atau None."""
+    if user_id is None:
+        all_valid = list_valid_dongles()
+        return all_valid[0] if all_valid else None
+    for m in list_removable():
+        for key_path in _candidate_keyfiles(m, user_id=user_id):
+            d = _read_keyfile(key_path)
+            if not d:
+                continue
+            try:
+                token_b64 = d.get("token")
+                if not isinstance(token_b64, str) or len(token_b64) > 128:
+                    continue
+                token = base64.b64decode(token_b64, validate=True)
+                if len(token) != 32:
+                    continue
+                user = db.get_user(str(d.get("username", "")))
+                if not user or user["id"] != user_id:
                     continue
                 rec = db.get_dongle(user["id"])
                 if rec and hmac.compare_digest(rec["auth_tag"], auth_tag(token)):
