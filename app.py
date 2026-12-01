@@ -144,7 +144,9 @@ class LoginFrame(ctk.CTkFrame):
         except Exception as e:
             return self._err(f"Biometrik gagal: {e or type(e).__name__}")
         if not ok:
-            return self._err(f"Wajah tidak cocok (skor {score:.0f})")
+            return self._err(
+                f"Wajah tidak cocok (jarak {score:.1f}, maks {biometric.CONF_THRESHOLD:.0f} - makin kecil makin mirip)"
+            )
         try:
             vault_key = dongle.decrypt_blob(token, "wrap", rec["wrapped_key"])
         except InvalidTag:
@@ -453,7 +455,7 @@ class MainFrame(ctk.CTkFrame):
             return self._s("Colok dongle milikmu (USB atau Virtual) dan daftarkan dulu (langkah 1)", False)
         try:
             from core import biometric
-            faces = biometric.capture_faces(40)
+            faces = biometric.capture_faces(30, hint="Gerakkan kepala sedikit (kiri/kanan)")
             model = biometric.train_model(faces)
             db.save_face(s.user_id, dongle.encrypt_blob(found[1], "face", model))
             self._s("Wajah terdaftar. Sekarang bisa login biometrik dari layar login.")

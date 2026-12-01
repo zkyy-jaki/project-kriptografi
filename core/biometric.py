@@ -6,12 +6,19 @@ import tempfile
 import cv2
 import numpy as np
 
-SIZE = (100, 100)
-CONF_THRESHOLD = 70.0  # LBPH: makin KECIL makin mirip. Naikkan kalau sering gagal, turunkan kalau terlalu longgar.
+SIZE = (120, 120)
+WARMUP_FRAMES = 10  # Lewati frame awal agar auto-exposure webcam stabil
+CONF_THRESHOLD = float(os.environ.get("SV_FACE_THRESHOLD", "85.0"))  # LBPH: makin KECIL makin mirip.
 _cascade = None
+_clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
 
 
 CASCADE_FILE = "haarcascade_frontalface_default.xml"
+
+
+def _new_recognizer():
+    """Buat instance LBPH standar (grid 8x8) agar skala threshold konsisten dan pemisahan tetap kuat."""
+    return cv2.face.LBPHFaceRecognizer_create(radius=1, neighbors=8, grid_x=8, grid_y=8)
 
 
 def _get_cascade():
@@ -34,32 +41,42 @@ def _get_cascade():
 
 def _face_crop(frame):
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    faces = _get_cascade().detectMultiScale(gray, 1.3, 5, minSize=(80, 80))
+    faces = _get_cascade().detectMultiScale(gray, 1.2, 5, minSize=(80, 80))
     if len(faces) == 0:
         return None, None
     x, y, w, h = max(faces, key=lambda f: f[2] * f[3])
-    crop = cv2.equalizeHist(cv2.resize(gray[y:y + h, x:x + w], SIZE))
-    return crop, (x, y, w, h)
+    mx, my = int(w * 0.10), int(h * 0.05)
+    roi = gray[y + my:y + h - my, x + mx:x + w - mx]
+    if roi.size == 0:
+        roi = gray[y:y + h, x:x + w]
+    resized = cv2.resize(roi, SIZE)
+    blurred = cv2.GaussianBlur(resized, (5, 5), 0)
+    return _clahe.apply(blurred), (x, y, w, h)
 
 
-def capture_faces(n=30, title="SecureVault - Kamera (ESC = batal)", camera=0):
+def capture_faces(n=30, title="SecureVault - Kamera (ESC = batal)", camera=0, hint=""):
     cap = cv2.VideoCapture(camera)
     if not cap.isOpened():
         raise RuntimeError("Kamera tidak bisa dibuka")
-    faces, i = [], 0
+    faces, frame_idx = [], 0
     try:
         while len(faces) < n:
             ok, frame = cap.read()
             if not ok:
                 raise RuntimeError("Gagal membaca kamera")
-            crop, box = _face_crop(frame)
-            if crop is not None:
-                x, y, w, h = box
-                cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 255, 0), 2)
-                if i % 3 == 0:
-                    faces.append(crop)
-            i += 1
-            cv2.putText(frame, f"{len(faces)}/{n}", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+            if frame_idx < WARMUP_FRAMES:
+                cv2.putText(frame, "Menyiapkan kamera...", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 220, 255), 2)
+            else:
+                crop, box = _face_crop(frame)
+                if crop is not None:
+                    x, y, w, h = box
+                    cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 255, 0), 2)
+                    if (frame_idx - WARMUP_FRAMES) % 4 == 0:
+                        faces.append(crop)
+                cv2.putText(frame, f"{len(faces)}/{n}", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+                if hint:
+                    cv2.putText(frame, hint, (10, 62), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+            frame_idx += 1
             cv2.imshow(title, frame)
             if cv2.waitKey(30) & 0xFF == 27:
                 raise RuntimeError("Dibatalkan")
@@ -74,7 +91,7 @@ def capture_faces(n=30, title="SecureVault - Kamera (ESC = batal)", camera=0):
 def train_model(faces) -> bytes:
     if not faces:
         raise ValueError("Tidak ada data wajah yang direkam")
-    rec = cv2.face.LBPHFaceRecognizer_create()
+    rec = _new_recognizer()
     rec.train(faces, np.zeros(len(faces), dtype=np.int32))
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "m.yml")
@@ -86,16 +103,17 @@ def train_model(faces) -> bytes:
 def score_model(model_bytes: bytes, faces) -> float:
     if not faces:
         raise ValueError("Tidak ada data wajah untuk diverifikasi")
-    rec = cv2.face.LBPHFaceRecognizer_create()
+    rec = _new_recognizer()
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "m.yml")
         with open(p, "wb") as f:
             f.write(model_bytes)
         rec.read(p)
-    return float(np.median([rec.predict(f)[1] for f in faces]))
+    scores = [rec.predict(f)[1] for f in faces]
+    return float(np.percentile(scores, 25))
 
 
 def verify_face(model_bytes: bytes):
-    """Buka kamera, ambil 10 frame wajah, return (cocok?, skor)."""
-    score = score_model(model_bytes, capture_faces(10))
+    """Buka kamera, ambil 12 frame wajah, return (cocok?, skor)."""
+    score = score_model(model_bytes, capture_faces(12, hint="Hadap kamera sebentar"))
     return score <= CONF_THRESHOLD, score
