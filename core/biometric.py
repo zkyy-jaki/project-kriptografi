@@ -2,12 +2,14 @@
 Dipilih karena instalasinya simpel (tanpa dlib). Template wajah disimpan terenkripsi pakai token dongle."""
 import os
 import tempfile
+import time
 
 import cv2
 import numpy as np
 
 SIZE = (120, 120)
 WARMUP_FRAMES = 10  # Lewati frame awal agar auto-exposure webcam stabil
+DEFAULT_TIMEOUT_SEC = 30.0
 CONF_THRESHOLD = float(os.environ.get("SV_FACE_THRESHOLD", "85.0"))  # LBPH: makin KECIL makin mirip.
 _cascade = None
 _clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
@@ -54,13 +56,25 @@ def _face_crop(frame):
     return _clahe.apply(blurred), (x, y, w, h)
 
 
-def capture_faces(n=30, title="SecureVault - Kamera (ESC = batal)", camera=0, hint=""):
+def capture_faces(
+    n=30,
+    title="SecureVault - Kamera (ESC = batal)",
+    camera=0,
+    hint="",
+    timeout_sec: float = DEFAULT_TIMEOUT_SEC,
+):
     cap = cv2.VideoCapture(camera)
     if not cap.isOpened():
         raise RuntimeError("Kamera tidak bisa dibuka")
     faces, frame_idx = [], 0
+    deadline = time.monotonic() + max(5.0, float(timeout_sec))
     try:
         while len(faces) < n:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(
+                    f"Waktu habis ({int(timeout_sec)} detik): wajah tidak terdeteksi cukup ({len(faces)}/{n})"
+                )
             ok, frame = cap.read()
             if not ok:
                 raise RuntimeError("Gagal membaca kamera")
@@ -73,7 +87,15 @@ def capture_faces(n=30, title="SecureVault - Kamera (ESC = batal)", camera=0, hi
                     cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 255, 0), 2)
                     if (frame_idx - WARMUP_FRAMES) % 4 == 0:
                         faces.append(crop)
-                cv2.putText(frame, f"{len(faces)}/{n}", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+                cv2.putText(
+                    frame,
+                    f"{len(faces)}/{n}  ({int(remaining)}s)",
+                    (10, 30),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.9,
+                    (0, 255, 0),
+                    2,
+                )
                 if hint:
                     cv2.putText(frame, hint, (10, 62), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
             frame_idx += 1
@@ -85,6 +107,7 @@ def capture_faces(n=30, title="SecureVault - Kamera (ESC = batal)", camera=0, hi
     finally:
         cap.release()
         cv2.destroyAllWindows()
+        cv2.waitKey(1)
     return faces
 
 
@@ -113,7 +136,7 @@ def score_model(model_bytes: bytes, faces) -> float:
     return float(np.percentile(scores, 25))
 
 
-def verify_face(model_bytes: bytes):
+def verify_face(model_bytes: bytes, timeout_sec: float = DEFAULT_TIMEOUT_SEC):
     """Buka kamera, ambil 12 frame wajah, return (cocok?, skor)."""
-    score = score_model(model_bytes, capture_faces(12, hint="Hadap kamera sebentar"))
+    score = score_model(model_bytes, capture_faces(12, hint="Hadap kamera sebentar", timeout_sec=timeout_sec))
     return score <= CONF_THRESHOLD, score

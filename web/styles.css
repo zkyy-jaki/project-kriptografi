@@ -91,6 +91,10 @@ body {
   color: var(--text-muted);
 }
 
+.mono-muted.over-limit {
+  color: var(--negative);
+}
+
 .muted-label {
   font-size: var(--fs-xs);
   color: var(--text-muted);
@@ -118,7 +122,7 @@ body {
 .keycap {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
+  padding: 4px 8px;
   border-radius: var(--radius-chip);
   border: 1px solid var(--border);
   background-color: var(--bg-raised);
@@ -223,7 +227,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 10px;
+  padding: 4px 12px;
   border-radius: var(--radius-chip);
   border: 1px solid var(--border);
   background-color: var(--bg-panel);
@@ -246,6 +250,15 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  min-width: 0;
+}
+
+.hw-row .mono-val {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 65%;
+  text-align: right;
 }
 
 .gate-note {
@@ -589,6 +602,23 @@ select:focus {
   color: var(--text-primary);
 }
 
+.dropzone.drag-over {
+  border-style: solid;
+  border-color: var(--accent);
+  background-color: var(--accent-subtle);
+  color: var(--text-primary);
+}
+
+.btn:focus-visible,
+.nav-item:focus-visible,
+.seg-btn:focus-visible,
+.icon-btn:focus-visible,
+.btn-ghost:focus-visible,
+.dropzone:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .hairline-sep {
   border: 0;
   border-top: 1px solid var(--border);
@@ -724,7 +754,7 @@ select:focus {
 
 /* ---------------- INLINE STATUS & DOWNLOAD ---------------- */
 .inline-status {
-  padding: 10px 12px;
+  padding: 8px 12px;
   border-radius: var(--radius-ctrl);
   border: 1px solid var(--border);
   background-color: var(--bg-raised);
@@ -831,7 +861,7 @@ select:focus {
 
 .hex-box {
   margin: 0;
-  padding: 10px 12px;
+  padding: 8px 12px;
   border-radius: var(--radius-ctrl);
   background-color: var(--bg-rail);
   border: 1px solid var(--border);

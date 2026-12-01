@@ -29,10 +29,19 @@ const MODULE_META = {
 const state = {
   session: null,
   dongle: null,
+  limits: {
+    max_plaintext_chars: 1000,
+    max_token_chars: 6000,
+    max_note_title_chars: 200,
+    max_note_body_chars: 4000,
+  },
   activeTab: "text",
   noteMode: "plain",
   notes: [],
   sampleFile: null,
+  droppedFile: null,
+  droppedStegoFile: null,
+  droppedChainFile: null,
   stegoUseSample: false,
   stegoCapacity: 0,
   chainSampleText: "",
@@ -101,6 +110,7 @@ async function syncStatus() {
     const wasAuthed = Boolean(state.session);
     state.session = data.session;
     state.dongle = data.dongle;
+    if (data.limits) state.limits = { ...state.limits, ...data.limits };
     renderChrome();
     if (!wasAuthed && state.session) {
       onEnterApp();
@@ -130,14 +140,14 @@ function renderChrome() {
       st.textContent = "Terverifikasi";
       det.textContent = `Valid (${d.valid_dongle.kind})`;
       own.textContent = d.valid_dongle.username;
-      mnt.textContent = d.valid_dongle.mount;
+      mnt.textContent = d.valid_dongle.media_label || (d.valid_dongle.kind === "Virtual" ? "Dongle Virtual" : "USB Removable");
       bioBtn.disabled = false;
     } else if (d.virtual_plugged) {
       dot.className = "status-dot warn";
       st.textContent = "Belum terdaftar";
       det.textContent = "Dongle virtual kosong";
       own.textContent = "Belum di-enroll";
-      mnt.textContent = "data/virtual_dongle";
+      mnt.textContent = "Dongle Virtual";
       bioBtn.disabled = true;
     } else {
       dot.className = "status-dot";
@@ -298,20 +308,50 @@ $("#btn-projector").addEventListener("click", () => {
 });
 
 /* ---------------- TAB 1: TEKS ---------------- */
+function updateTextCharCount() {
+  const el = $("#text-char-count");
+  if (!el) return;
+  const len = $("#text-input").value.length;
+  const maxPlain = state.limits.max_plaintext_chars || 1000;
+  el.textContent = `${len} / ${maxPlain} karakter`;
+  el.classList.toggle("over-limit", len > maxPlain);
+}
+
+$("#text-input").addEventListener("input", updateTextCharCount);
+
 $("#btn-text-sample").addEventListener("click", () => {
   $("#text-pass").value = "kunci-demo-2026";
   $("#text-input").value = "Koordinat ruang server: -6.914744, 107.609810 | Otorisasi tingkat 3";
+  updateTextCharCount();
   setStatus($("#text-status"), "");
 });
 
 async function runTextCrypto(endpoint) {
   const statusEl = $("#text-status");
   setStatus(statusEl, "");
+  const textVal = $("#text-input").value;
+  const isEnc = endpoint.endsWith("/encrypt");
+  const maxPlain = state.limits.max_plaintext_chars || 1000;
+  const maxToken = state.limits.max_token_chars || 6000;
+  if (isEnc && textVal.length > maxPlain) {
+    return setStatus(
+      statusEl,
+      `Teks terlalu panjang (${textVal.length} karakter). Maksimal ${maxPlain} karakter untuk enkripsi.`,
+      "err"
+    );
+  }
+  if (!isEnc && textVal.trim().length > maxToken) {
+    return setStatus(
+      statusEl,
+      `Token terlalu panjang (${textVal.trim().length} karakter). Maksimal ${maxToken} karakter.`,
+      "err"
+    );
+  }
   try {
     const data = await apiJson(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: $("#text-input").value, passphrase: $("#text-pass").value }),
+      body: JSON.stringify({ text: textVal, passphrase: $("#text-pass").value }),
     });
     $("#text-output").value = data.result;
     const x = data.xray;
@@ -339,6 +379,7 @@ $("#btn-text-swap").addEventListener("click", () => {
   if (!out) return;
   $("#text-input").value = out;
   $("#text-output").value = "";
+  updateTextCharCount();
 });
 $("#btn-text-copy").addEventListener("click", async () => {
   const out = $("#text-output").value;
@@ -347,16 +388,72 @@ $("#btn-text-copy").addEventListener("click", async () => {
   setStatus($("#text-status"), "Hasil disalin ke clipboard", "ok");
 });
 
+/* ---------------- DRAG & DROP HELPER ---------------- */
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => e.preventDefault());
+
+function bindDropzone(inputId, onFile) {
+  const zone = document.querySelector(`[data-dropzone="${inputId}"]`);
+  const input = document.getElementById(inputId);
+  if (!zone || !input) return;
+
+  let depth = 0;
+  zone.addEventListener("dragenter", (e) => {
+    e.preventDefault();
+    depth += 1;
+    zone.classList.add("drag-over");
+  });
+  zone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    zone.classList.add("drag-over");
+  });
+  zone.addEventListener("dragleave", (e) => {
+    e.preventDefault();
+    depth = Math.max(0, depth - 1);
+    if (depth === 0) zone.classList.remove("drag-over");
+  });
+  zone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    depth = 0;
+    zone.classList.remove("drag-over");
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!file) return;
+    try {
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      input.files = dt.files;
+    } catch {
+      // fallback ditangani oleh callback onFile
+    }
+    onFile(file);
+  });
+  zone.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      input.click();
+    }
+  });
+}
+
 /* ---------------- TAB 2: FILE ---------------- */
-$("#file-input").addEventListener("change", () => {
+function setPickedFile(f) {
   state.sampleFile = null;
-  const f = $("#file-input").files[0];
-  $("#file-picked-name").textContent = f ? `${f.name} (${fmtBytes(f.size)})` : "Pilih file dari perangkat atau buat sampel";
+  state.droppedFile = f || null;
+  $("#file-picked-name").textContent = f
+    ? `${f.name} (${fmtBytes(f.size)})`
+    : "Tarik & lepas file ke sini, atau klik untuk memilih";
+}
+
+$("#file-input").addEventListener("change", () => {
+  setPickedFile($("#file-input").files[0]);
 });
+bindDropzone("file-input", setPickedFile);
 
 $("#btn-file-sample").addEventListener("click", () => {
   const content = "Laporan Audit Kriptografi SecureVault\nAlgoritma File: ChaCha20-Poly1305\nKDF: Scrypt N=32768\nStatus: Siap dienkripsi";
   state.sampleFile = new File([content], "audit_sample.txt", { type: "text/plain" });
+  state.droppedFile = null;
   $("#file-input").value = "";
   $("#file-pass").value = "rahasia-file-2026";
   $("#file-picked-name").textContent = `audit_sample.txt (${fmtBytes(state.sampleFile.size)})`;
@@ -366,9 +463,9 @@ $("#btn-file-sample").addEventListener("click", () => {
 async function runFileCrypto(endpoint) {
   const statusEl = $("#file-status");
   setStatus(statusEl, "");
-  const file = $("#file-input").files[0] || state.sampleFile;
+  const file = $("#file-input").files[0] || state.droppedFile || state.sampleFile;
   const pass = $("#file-pass").value;
-  if (!file) return setStatus(statusEl, "Pilih file atau buat sampel terlebih dahulu", "err");
+  if (!file) return setStatus(statusEl, "Pilih atau tarik file ke dropzone terlebih dahulu", "err");
   if (!pass) return setStatus(statusEl, "Passphrase tidak boleh kosong", "err");
 
   const fd = new FormData();
@@ -384,6 +481,8 @@ async function runFileCrypto(endpoint) {
     $("#file-orig-size").textContent = fmtBytes(a.orig_size);
     $("#file-enc-size").textContent = fmtBytes(a.enc_size);
     $("#file-magic").textContent = a.magic;
+    const magicSeg = $("#file-magic-seg");
+    if (magicSeg) magicSeg.textContent = a.magic;
     $("#file-salt-nonce").textContent = `Salt : ${a.salt_hex}\nNonce: ${a.nonce_hex}`;
     $("#file-orig-hex").textContent = a.orig_hex || "-";
     $("#file-enc-hex").textContent = a.enc_hex || "-";
@@ -402,9 +501,20 @@ $("#btn-file-enc").addEventListener("click", () => runFileCrypto("/api/file/encr
 $("#btn-file-dec").addEventListener("click", () => runFileCrypto("/api/file/decrypt"));
 
 /* ---------------- TAB 3: CATATAN DB ---------------- */
+function updateNoteCharCount() {
+  const el = $("#note-char-count");
+  if (!el) return;
+  const len = $("#note-body").value.length;
+  const maxBody = state.limits.max_note_body_chars || 4000;
+  el.textContent = `${len} / ${maxBody}`;
+  el.classList.toggle("over-limit", len > maxBody);
+}
+$("#note-body").addEventListener("input", updateNoteCharCount);
+
 $("#btn-note-sample").addEventListener("click", () => {
   $("#note-title").value = "Kunci pemulihan node cadangan";
   $("#note-body").value = "Token otorisasi disimpan sebagai BLOB AES-256-GCM dengan nonce unik 12 byte per kolom.";
+  updateNoteCharCount();
 });
 
 $("#btn-note-save").addEventListener("click", async () => {
@@ -478,18 +588,28 @@ function renderNotes() {
 
 /* ---------------- TAB 4: STEGO ---------------- */
 function updateStegoCapacityLabel() {
-  const used = new Blob([$("#stego-msg").value]).size;
-  $("#stego-cap-label").textContent = state.stegoCapacity
-    ? `${used} / ${state.stegoCapacity} byte kapasitas`
-    : "Kapasitas: -";
+  const val = $("#stego-msg").value;
+  const chars = val.length;
+  const maxPlain = state.limits.max_plaintext_chars || 1000;
+  const used = new Blob([val]).size;
+  const lbl = $("#stego-cap-label");
+  lbl.textContent = state.stegoCapacity
+    ? `${chars}/${maxPlain} kar · ${used}/${state.stegoCapacity} B`
+    : `${chars} / ${maxPlain} karakter`;
+  lbl.classList.toggle("over-limit", chars > maxPlain);
 }
 
 $("#stego-msg").addEventListener("input", updateStegoCapacityLabel);
 
-$("#stego-file").addEventListener("change", async () => {
-  const f = $("#stego-file").files[0];
+async function handleStegoFile(f) {
   if (!f) return;
+  const validExt = /\.(png|jpe?g|bmp)$/i.test(f.name);
+  const validMime = ["image/png", "image/jpeg", "image/bmp"].includes(f.type);
+  if (!validExt && !validMime) {
+    return setStatus($("#stego-status"), "Format gambar harus PNG, JPG, atau BMP", "err");
+  }
   state.stegoUseSample = false;
+  state.droppedStegoFile = f;
   $("#stego-picked-name").textContent = `${f.name} (${fmtBytes(f.size)})`;
   const fd = new FormData();
   fd.append("file", f);
@@ -500,15 +620,20 @@ $("#stego-file").addEventListener("change", async () => {
     $("#stego-orig-img").classList.remove("hidden");
     $("#stego-orig-empty").classList.add("hidden");
     updateStegoCapacityLabel();
+    setStatus($("#stego-status"), "");
   } catch (err) {
     setStatus($("#stego-status"), err.message, "err");
   }
-});
+}
+
+$("#stego-file").addEventListener("change", () => handleStegoFile($("#stego-file").files[0]));
+bindDropzone("stego-file", handleStegoFile);
 
 $("#btn-stego-sample").addEventListener("click", async () => {
   try {
     const info = await apiJson("/api/stego/sample", { method: "POST" });
     state.stegoUseSample = true;
+    state.droppedStegoFile = null;
     $("#stego-file").value = "";
     $("#stego-pass").value = "stego-demo-2026";
     if (!$("#stego-msg").value.trim()) {
@@ -529,9 +654,9 @@ $("#btn-stego-sample").addEventListener("click", async () => {
 $("#btn-stego-embed").addEventListener("click", async () => {
   const statusEl = $("#stego-status");
   setStatus(statusEl, "");
-  const file = $("#stego-file").files[0];
+  const file = $("#stego-file").files[0] || state.droppedStegoFile;
   if (!file && !state.stegoUseSample) {
-    return setStatus(statusEl, "Pilih gambar atau klik Buat gambar sampel", "err");
+    return setStatus(statusEl, "Pilih atau tarik gambar ke dropzone terlebih dahulu", "err");
   }
   const fd = new FormData();
   fd.append("message", $("#stego-msg").value);
@@ -566,8 +691,8 @@ $("#btn-stego-embed").addEventListener("click", async () => {
 $("#btn-stego-extract").addEventListener("click", async () => {
   const statusEl = $("#stego-status");
   setStatus(statusEl, "");
-  const file = $("#stego-file").files[0];
-  if (!file) return setStatus(statusEl, "Pilih file stego.png untuk diekstrak", "err");
+  const file = $("#stego-file").files[0] || state.droppedStegoFile;
+  if (!file) return setStatus(statusEl, "Pilih atau tarik file stego.png untuk diekstrak", "err");
 
   const fd = new FormData();
   fd.append("passphrase", $("#stego-pass").value);
@@ -583,15 +708,23 @@ $("#btn-stego-extract").addEventListener("click", async () => {
 });
 
 /* ---------------- TAB 5: BLOCKCHAIN ---------------- */
-$("#chain-file").addEventListener("change", () => {
+function setPickedChainFile(f) {
   state.chainSampleText = "";
-  const f = $("#chain-file").files[0];
-  $("#chain-picked-name").textContent = f ? `${f.name} (${fmtBytes(f.size)})` : "Pilih file untuk di-hash SHA-256";
+  state.droppedChainFile = f || null;
+  $("#chain-picked-name").textContent = f
+    ? `${f.name} (${fmtBytes(f.size)})`
+    : "Tarik & lepas file aset ke sini, atau klik untuk memilih";
+}
+
+$("#chain-file").addEventListener("change", () => {
+  setPickedChainFile($("#chain-file").files[0]);
 });
+bindDropzone("chain-file", setPickedChainFile);
 
 $("#btn-chain-sample").addEventListener("click", () => {
   const stamp = new Date().toISOString();
   state.chainSampleText = `Sertifikat Aset Digital SecureVault | Dibuat: ${stamp}`;
+  state.droppedChainFile = null;
   $("#chain-file").value = "";
   if (!$("#chain-asset-name").value.trim()) {
     $("#chain-asset-name").value = `Akta_Digital_${Math.floor(Math.random() * 900 + 100)}`;
@@ -657,6 +790,8 @@ function renderChain(data) {
       if (b.checks && !b.checks.hash_ok) errFlags.push("Hash isi tidak cocok");
       if (b.checks && !b.checks.pow_ok) errFlags.push("PoW tidak valid");
       if (b.checks && !b.checks.prev_ok) errFlags.push("Rantai prev_hash putus");
+      if (b.checks && b.checks.sig_ok === false) errFlags.push("Tanda tangan Ed25519 tidak valid");
+      const sigBadge = b.checks && b.checks.signed ? `<span class="keycap">Ed25519</span>` : "";
       const ts = new Date(b.timestamp * 1000).toLocaleTimeString("id-ID", { hour12: false });
 
       return `
@@ -664,6 +799,7 @@ function renderChain(data) {
           <div class="block-head">
             <div class="block-title-row">
               <span class="keycap">#${b.index} ${esc(b.action)}</span>
+              ${sigBadge}
               <span class="mono-val">${esc(b.asset_name)}</span>
             </div>
             <span class="mono-muted">${ok ? `nonce ${b.nonce} · ${ts}` : esc(errFlags.join(" · "))}</span>
@@ -697,7 +833,7 @@ $("#btn-chain-reg").addEventListener("click", async () => {
   setStatus(statusEl, "");
   const fd = new FormData();
   fd.append("name", $("#chain-asset-name").value);
-  const f = $("#chain-file").files[0];
+  const f = $("#chain-file").files[0] || state.droppedChainFile;
   if (f) fd.append("file", f);
   else if (state.chainSampleText) fd.append("sample_text", state.chainSampleText);
 
@@ -713,8 +849,8 @@ $("#btn-chain-reg").addEventListener("click", async () => {
 
 $("#btn-chain-check").addEventListener("click", async () => {
   const statusEl = $("#chain-status");
-  const f = $("#chain-file").files[0];
-  if (!f) return setStatus(statusEl, "Pilih file untuk dicek hash SHA-256-nya", "err");
+  const f = $("#chain-file").files[0] || state.droppedChainFile;
+  if (!f) return setStatus(statusEl, "Pilih atau tarik file untuk dicek hash SHA-256-nya", "err");
   const fd = new FormData();
   fd.append("file", f);
   try {
@@ -733,7 +869,7 @@ $("#btn-chain-transfer").addEventListener("click", async () => {
   const statusEl = $("#chain-status");
   const fd = new FormData();
   fd.append("to_owner", $("#chain-to-user").value);
-  const f = $("#chain-file").files[0];
+  const f = $("#chain-file").files[0] || state.droppedChainFile;
   if (f) fd.append("file", f);
   fd.append("asset_hash_input", $("#chain-transfer-asset").value);
   try {

@@ -8,15 +8,19 @@ import hmac
 import json
 import os
 from pathlib import Path
+from typing import Optional
 
 import psutil
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from . import db
+from .fs_utils import atomic_write_text
 
 KEYFILE = ".securevault.key"
+MAX_KEYFILE_BYTES = 4096
 VIRTUAL_DIR = Path(__file__).resolve().parent.parent / "data" / "virtual_dongle"
 _virtual_plugged = False
 
@@ -44,8 +48,35 @@ def is_virtual_mount(mount: str) -> bool:
     return os.path.normcase(os.path.abspath(mount)) == os.path.normcase(os.path.abspath(VIRTUAL_DIR))
 
 
-def has_virtual_key() -> bool:
-    return (VIRTUAL_DIR / KEYFILE).is_file()
+def _virtual_keyfile_name(user_id: int) -> str:
+    return f".securevault.{int(user_id)}.key"
+
+
+def _candidate_keyfiles(mount: str, user_id: Optional[int] = None) -> list[Path]:
+    base = Path(mount)
+    files: list[Path] = []
+    if is_virtual_mount(mount):
+        if user_id is not None:
+            per_user = base / _virtual_keyfile_name(user_id)
+            if per_user.is_file():
+                files.append(per_user)
+        else:
+            try:
+                for p in sorted(base.glob(".securevault.*.key")):
+                    if p.is_file():
+                        files.append(p)
+            except OSError:
+                pass
+    legacy = base / KEYFILE
+    if legacy.is_file():
+        files.append(legacy)
+    return files
+
+
+def has_virtual_key(user_id: Optional[int] = None) -> bool:
+    if not VIRTUAL_DIR.is_dir():
+        return False
+    return bool(_candidate_keyfiles(str(VIRTUAL_DIR), user_id=user_id))
 
 
 def list_removable() -> list:
@@ -54,11 +85,14 @@ def list_removable() -> list:
     if dev:
         mounts.extend(d for d in dev.split(os.pathsep) if d and os.path.isdir(d))
     else:
-        for p in psutil.disk_partitions(all=False):
-            removable = "removable" in p.opts.lower()
-            usb_path = p.mountpoint.startswith(("/media/", "/run/media/", "/Volumes/"))
-            if removable or usb_path:
-                mounts.append(p.mountpoint)
+        try:
+            for p in psutil.disk_partitions(all=False):
+                removable = "removable" in p.opts.lower()
+                usb_path = p.mountpoint.startswith(("/media/", "/run/media/", "/Volumes/"))
+                if removable or usb_path:
+                    mounts.append(p.mountpoint)
+        except Exception:
+            pass
     if _virtual_plugged and VIRTUAL_DIR.is_dir():
         vpath = str(VIRTUAL_DIR)
         if not any(os.path.normcase(os.path.abspath(m)) == os.path.normcase(os.path.abspath(vpath)) for m in mounts):
@@ -76,38 +110,95 @@ def auth_tag(token: bytes) -> bytes:
 
 def encrypt_blob(token: bytes, purpose: str, data: bytes) -> bytes:
     nonce = os.urandom(12)
-    return nonce + AESGCM(_key(token, b"sv-" + purpose.encode())).encrypt(nonce, data, None)
+    aad = b"sv-" + purpose.encode("utf-8")
+    return nonce + AESGCM(_key(token, aad)).encrypt(nonce, data, aad)
 
 
 def decrypt_blob(token: bytes, purpose: str, blob: bytes) -> bytes:
-    return AESGCM(_key(token, b"sv-" + purpose.encode())).decrypt(blob[:12], blob[12:], None)
+    if not blob or len(blob) < 28:
+        raise ValueError("Blob dongle tidak valid")
+    aad = b"sv-" + purpose.encode("utf-8")
+    aes = AESGCM(_key(token, aad))
+    try:
+        return aes.decrypt(blob[:12], blob[12:], aad)
+    except InvalidTag:
+        # Kompatibilitas mundur untuk blob dongle yang dibuat sebelum AAD diterapkan
+        return aes.decrypt(blob[:12], blob[12:], None)
+
+
+def _read_keyfile(key_path: Path) -> Optional[dict]:
+    try:
+        if not key_path.is_file():
+            return None
+        if key_path.stat().st_size > MAX_KEYFILE_BYTES:
+            return None
+        raw = key_path.read_text(encoding="utf-8")
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            return None
+        return data
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
 
 
 def enroll(mount: str, user_id: int, username: str, vault_key: bytes):
-    """Tulis key file ke dongle + simpan bukti & vault key (terbungkus token) di database."""
+    """Tulis key file ke dongle (atomik + 0600) + simpan bukti & vault key (terbungkus token) di database."""
+    mount_path = Path(mount)
+    if not mount_path.is_dir():
+        raise ValueError("Direktori dongle tidak ditemukan / belum tercolok")
+
+    if is_virtual_mount(mount):
+        target = mount_path / _virtual_keyfile_name(user_id)
+    else:
+        target = mount_path / KEYFILE
+        # Cegah menimpa keyfile dongle milik user lain pada USB fisik
+        existing = _read_keyfile(target)
+        if existing:
+            existing_user = existing.get("username", "")
+            if existing_user and existing_user != username:
+                other = db.get_user(existing_user)
+                if other and db.get_dongle(other["id"]):
+                    raise ValueError(
+                        f"Dongle ini sudah terdaftar untuk user lain ({existing_user}). Gunakan media lain."
+                    )
+
     token = os.urandom(32)
-    with open(os.path.join(mount, KEYFILE), "w") as f:
-        json.dump({"v": 1, "username": username, "token": base64.b64encode(token).decode()}, f)
+    payload = json.dumps(
+        {"v": 1, "user_id": user_id, "username": username, "token": base64.b64encode(token).decode("ascii")}
+    )
+    atomic_write_text(target, payload, mode=0o600)
     db.save_dongle(user_id, auth_tag(token), encrypt_blob(token, "wrap", vault_key))
 
 
-def find_valid_dongle_detail():
-    """Cari dongle yang tercolok dan valid. Return (user_row, token, mount) atau None."""
+def find_valid_dongle_detail(user_id: Optional[int] = None):
+    """Cari dongle yang tercolok dan valid. Bisa difilter berdasarkan user_id tertentu.
+    Return (user_row, token, mount) atau None."""
     for m in list_removable():
-        try:
-            with open(os.path.join(m, KEYFILE)) as f:
-                d = json.load(f)
-            token = base64.b64decode(d["token"])
-            user = db.get_user(d.get("username", ""))
-            rec = db.get_dongle(user["id"]) if user else None
-            if rec and hmac.compare_digest(rec["auth_tag"], auth_tag(token)):
-                return user, token, m
-        except Exception:
-            continue
+        for key_path in _candidate_keyfiles(m, user_id=user_id):
+            d = _read_keyfile(key_path)
+            if not d:
+                continue
+            try:
+                token_b64 = d.get("token")
+                if not isinstance(token_b64, str) or len(token_b64) > 128:
+                    continue
+                token = base64.b64decode(token_b64, validate=True)
+                if len(token) != 32:
+                    continue
+                user = db.get_user(str(d.get("username", "")))
+                if not user:
+                    continue
+                if user_id is not None and user["id"] != user_id:
+                    continue
+                rec = db.get_dongle(user["id"])
+                if rec and hmac.compare_digest(rec["auth_tag"], auth_tag(token)):
+                    return user, token, m
+            except Exception:
+                continue
     return None
 
 
-def find_valid_dongle():
+def find_valid_dongle(user_id: Optional[int] = None):
     """Cari dongle yang tercolok dan valid. Return (user_row, token) atau None."""
-    found = find_valid_dongle_detail()
+    found = find_valid_dongle_detail(user_id=user_id)
     return (found[0], found[1]) if found else None

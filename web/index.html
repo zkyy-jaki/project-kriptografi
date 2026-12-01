@@ -143,9 +143,9 @@
       </div>
 
       <div class="sidebar-footer">
-        <button type="button" id="btn-projector" class="nav-item toggle-row" aria-pressed="false">
+        <button type="button" id="btn-projector" class="nav-item toggle-row" aria-pressed="false" title="Perbesar ukuran huruf agar mudah dibaca di layar proyektor">
           <span class="nav-icon" data-icon="monitor"></span>
-          <span>Mode proyektor</span>
+          <span>Teks besar</span>
           <span id="projector-state" class="keycap ml-auto">Off</span>
         </button>
 
@@ -199,8 +199,11 @@
             </div>
 
             <div class="field">
-              <label for="text-input">Input teks atau token Base64</label>
-              <textarea id="text-input" rows="5" placeholder="Tulis pesan rahasia atau tempel token Base64"></textarea>
+              <div class="label-row">
+                <label for="text-input">Input teks atau token Base64</label>
+                <span id="text-char-count" class="mono-muted">0 / 1000 karakter</span>
+              </div>
+              <textarea id="text-input" rows="5" maxlength="6000" placeholder="Tulis pesan rahasia (maks 1000 karakter) atau tempel token Base64"></textarea>
             </div>
 
             <div class="btn-row">
@@ -291,9 +294,9 @@
 
             <div class="field">
               <label for="file-input">Berkas sumber atau arsip .svf</label>
-              <label class="dropzone" for="file-input">
+              <label class="dropzone" for="file-input" data-dropzone="file-input" tabindex="0">
                 <span class="btn-icon" data-icon="upload"></span>
-                <span id="file-picked-name">Pilih file dari perangkat atau buat sampel</span>
+                <span id="file-picked-name">Tarik &amp; lepas file ke sini, atau klik untuk memilih</span>
                 <input id="file-input" type="file" hidden>
               </label>
             </div>
@@ -326,10 +329,10 @@
 
             <div id="file-xray-body" class="xray-stack hidden">
               <div class="anatomy-bar">
-                <div class="seg seg-magic"><span>SVF1</span><small>4 B</small></div>
+                <div class="seg seg-magic"><span id="file-magic-seg">SVF2</span><small>4 B</small></div>
                 <div class="seg seg-salt"><span>Salt</span><small>16 B</small></div>
                 <div class="seg seg-nonce"><span>Nonce</span><small>12 B</small></div>
-                <div class="seg seg-ct"><span>ChaCha20 Ciphertext + Poly1305 Tag</span><small id="file-ct-size">0 B</small></div>
+                <div class="seg seg-ct"><span>ChaCha20 Chunk Stream + Poly1305</span><small id="file-ct-size">0 B</small></div>
               </div>
 
               <div class="meta-strip">
@@ -375,12 +378,15 @@
 
             <div class="field">
               <label for="note-title">Judul catatan</label>
-              <input id="note-title" type="text" placeholder="Judul ringkas">
+              <input id="note-title" type="text" maxlength="200" placeholder="Judul ringkas (maks 200 karakter)">
             </div>
 
             <div class="field">
-              <label for="note-body">Isi catatan</label>
-              <textarea id="note-body" rows="6" placeholder="Konten akan dienkripsi dengan vault key sebelum masuk SQLite"></textarea>
+              <div class="label-row">
+                <label for="note-body">Isi catatan</label>
+                <span id="note-char-count" class="mono-muted">0 / 4000</span>
+              </div>
+              <textarea id="note-body" rows="6" maxlength="4000" placeholder="Konten akan dienkripsi dengan vault key + AAD sebelum masuk SQLite"></textarea>
             </div>
 
             <button type="button" id="btn-note-save" class="btn btn-primary btn-full">Simpan ke database</button>
@@ -419,9 +425,9 @@
 
             <div class="field">
               <label for="stego-file">Gambar pembawa (PNG / JPG / BMP)</label>
-              <label class="dropzone" for="stego-file">
+              <label class="dropzone" for="stego-file" data-dropzone="stego-file" tabindex="0">
                 <span class="btn-icon" data-icon="image"></span>
-                <span id="stego-picked-name">Pilih gambar atau buat sampel kalibrasi</span>
+                <span id="stego-picked-name">Tarik &amp; lepas gambar ke sini, atau klik untuk memilih</span>
                 <input id="stego-file" type="file" accept="image/png,image/jpeg,image/bmp" hidden>
               </label>
             </div>
@@ -429,9 +435,9 @@
             <div class="field">
               <div class="label-row">
                 <label for="stego-msg">Pesan rahasia</label>
-                <span id="stego-cap-label" class="mono-muted">Kapasitas: -</span>
+                <span id="stego-cap-label" class="mono-muted">0 / 1000 karakter</span>
               </div>
-              <textarea id="stego-msg" rows="4" placeholder="Pesan dienkripsi dulu lalu disisipkan ke bit LSB piksel"></textarea>
+              <textarea id="stego-msg" rows="4" maxlength="1000" placeholder="Pesan dienkripsi dulu lalu disisipkan ke bit LSB piksel (maks 1000 karakter)"></textarea>
             </div>
 
             <div class="btn-row">
@@ -512,9 +518,9 @@
 
             <div class="field">
               <label for="chain-file">File aset</label>
-              <label class="dropzone" for="chain-file">
+              <label class="dropzone" for="chain-file" data-dropzone="chain-file" tabindex="0">
                 <span class="btn-icon" data-icon="file"></span>
-                <span id="chain-picked-name">Pilih file untuk di-hash SHA-256</span>
+                <span id="chain-picked-name">Tarik &amp; lepas file aset ke sini, atau klik untuk memilih</span>
                 <input id="chain-file" type="file" hidden>
               </label>
             </div>
