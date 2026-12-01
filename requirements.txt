@@ -5,3 +5,6 @@ psutil
 Pillow
 numpy
 opencv-contrib-python<5
+fastapi
+uvicorn
+python-multipart
