@@ -1,0 +1,7 @@
+customtkinter
+argon2-cffi
+cryptography
+psutil
+Pillow
+numpy
+opencv-contrib-python<5
