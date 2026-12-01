@@ -1,0 +1,25 @@
+# Python cache & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+build/
+dist/
+
+# Virtual environments & env files
+.venv/
+venv/
+env/
+.env
+
+# Data runtime lokal & kunci rahasia (dibuat otomatis oleh aplikasi)
+data/
+*.db
+*.sqlite*
+.securevault.key
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
