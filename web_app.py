@@ -818,10 +818,11 @@ def _annotate_chain(chain: list) -> list:
         expected_prev = "0" * 64 if i == 0 else chain[i - 1].get("hash")
         prev_ok = b.get("prev_hash") == expected_prev
         sig_ok = True
+        sig_msg = ""
         if i > 0:
             action = b.get("action")
             expected_signer = b.get("owner", "") if action == "REGISTER" else owners.get(b.get("asset_hash", ""), "")
-            sig_ok, _ = blockchain._verify_block_signature(b, expected_signer, pubkey_lookup=db.get_user_pubkey)
+            sig_ok, sig_msg = blockchain._verify_block_signature(b, expected_signer, pubkey_lookup=db.get_user_pubkey)
             if action in ("REGISTER", "TRANSFER") and b.get("asset_hash"):
                 owners[b["asset_hash"]] = b.get("owner", "")
         item["checks"] = {
@@ -829,6 +830,7 @@ def _annotate_chain(chain: list) -> list:
             "pow_ok": pow_ok,
             "prev_ok": prev_ok,
             "sig_ok": sig_ok,
+            "sig_msg": sig_msg,
             "signed": bool(b.get("signature")),
             "valid": hash_ok and pow_ok and prev_ok and sig_ok and (b.get("index") == i),
         }

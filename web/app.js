@@ -800,13 +800,16 @@ async function loadUsers() {
   }
 }
 
-async function loadChain() {
-  if (!state.session) return;
+async function loadChain({ throwOnError = false } = {}) {
+  if (!state.session) {
+    if (throwOnError) throw new Error("Sesi login tidak aktif, silakan login ulang");
+    return;
+  }
   try {
-    const data = await apiJson("/api/chain");
+    const data = await apiJson("/api/chain", { cache: "no-store" });
     renderChain(data);
-  } catch {
-    // ignore
+  } catch (err) {
+    if (throwOnError) throw err;
   }
 }
 
@@ -838,7 +841,10 @@ function renderChain(data) {
       if (b.checks && !b.checks.hash_ok) errFlags.push("Hash isi tidak cocok");
       if (b.checks && !b.checks.pow_ok) errFlags.push("PoW tidak valid");
       if (b.checks && !b.checks.prev_ok) errFlags.push("Rantai prev_hash putus");
-      if (b.checks && b.checks.sig_ok === false) errFlags.push("Tanda tangan Ed25519 tidak valid");
+      if (b.checks && b.checks.sig_ok === false) {
+        const msg = b.checks.sig_msg || "Tanda tangan Ed25519 tidak valid";
+        errFlags.push(msg.charAt(0).toUpperCase() + msg.slice(1));
+      }
       const sigBadge = b.checks && b.checks.signed ? `<span class="keycap">Ed25519</span>` : "";
       const ts = new Date(b.timestamp * 1000).toLocaleTimeString("id-ID", { hour12: false });
 
@@ -945,8 +951,13 @@ $("#btn-chain-tamper").addEventListener("click", async () => {
 });
 
 $("#btn-chain-reset").addEventListener("click", async () => {
-  await loadChain();
-  setStatus($("#chain-status"), "Menampilkan chain asli dari data/chain.json", "ok");
+  const statusEl = $("#chain-status");
+  try {
+    await loadChain({ throwOnError: true });
+    setStatus(statusEl, "Menampilkan chain asli dari data/chain.json", "ok");
+  } catch (err) {
+    setStatus(statusEl, err.message, "err");
+  }
 });
 
 /* ---------------- TAB 6: KEAMANAN & KAMERA MODAL ---------------- */

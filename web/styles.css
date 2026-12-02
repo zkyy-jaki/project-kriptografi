@@ -66,6 +66,31 @@ body {
   font-weight: 400;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
+  color-scheme: dark;
+}
+
+/* Dark thin scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(238, 240, 245, 0.16) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: rgba(238, 240, 245, 0.16);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(238, 240, 245, 0.28);
 }
 
 .hidden {
