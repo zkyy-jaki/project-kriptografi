@@ -18,16 +18,26 @@ data/
 *.sqlite*
 .securevault.key
 
-# IDE & OS
+# IDE, OS & temp/junk files
 .vscode/
 .idea/
 .agent/
 .DS_Store
 Thumbs.db
+~$*
+*.tmp
+*.bak
+*.swp
+*~
+
+# Presentasi, laporan & catatan lokal
+*.pptx
+*.ppt
+*.potx
+*.docx
+AUDIT_LAPORAN.md
 find_bug.md
-Orange Blue And Purple Gradient Blockchain Presentation.pptx
 Plan.md
-presentasi-securevault-revisi.pptx
-presentasi-securevault.pptx
-script-demo-presentasi.md 
+script-demo-presentasi.md
+script-demo-blockchain.txt
 REVISI.MD
